@@ -32,6 +32,15 @@ knitr:
 ```{r setup-r}
 #| include: false
 
+# Pin the Python interpreter used by reticulate-driven Python chunks.
+# Override by setting the RETICULATE_PYTHON env var to your own install.
+if (identical(Sys.getenv("RETICULATE_PYTHON"), "")) {
+  for (py in c("C:/Python314/python.exe", "C:/Python313/python.exe",
+               "C:/Python312/python.exe", "C:/Python311/python.exe")) {
+    if (file.exists(py)) { Sys.setenv(RETICULATE_PYTHON = py); break }
+  }
+}
+
 # Global R chunk defaults — keep printing quiet, tables tidy
 knitr::opts_chunk$set(
   warning = FALSE,
