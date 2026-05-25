@@ -303,26 +303,31 @@ print(f"Python: {len(yields_long_py):,} rows × {yields_long_py.shape[1]} cols; 
 ```{r vars-table}
 #| label: vars-table
 #| code-fold: true
-#| code-summary: "R: variable dictionary table"
+#| code-summary: "R: variable dictionary (interactive — sort/filter any column)"
 
-tibble::tribble(
+suppressPackageStartupMessages(library(DT))
+
+vars_tbl <- tibble::tribble(
   ~Variable, ~Type, ~Description,
-  "date",            "Date",        "Trading date (Mon–Fri, holidays excluded)",
+  "date",            "Date",        "Trading date (Mon-Fri, holidays excluded)",
   "instrument",      "Categorical", "Bond/T-bill code (e.g. 1yr NTB, 27s, 53s)",
   "yield",           "Numeric (%)", "Closing mid yield (annualised, % p.a.)",
   "maturity_year",   "Numeric",     "Calendar year the instrument matures",
   "tenor_years",     "Numeric",     "Years from trade date to maturity",
-  "tenor_bucket",    "Categorical", "Short (≤3y), Belly (4–7y), Long (8–15y), Ultra-Long (>15y)",
-  "month",           "Categorical", "Trade-date month (Jan–May)",
+  "tenor_bucket",    "Categorical", "Short (<=3y), Belly (4-7y), Long (8-15y), Ultra-Long (>15y)",
+  "month",           "Categorical", "Trade-date month (Jan-May)",
   "week_no",         "Numeric",     "ISO week number",
   "dow",             "Categorical", "Day of week",
   "daily_change_bp", "Numeric (bp)", "Day-over-day yield change in basis points"
-) |>
-  gt() |>
-  tab_header(title = md("**Variable dictionary — 10 features engineered from the raw yield panel**")) |>
-  cols_label(Variable = "Variable", Type = "Type", Description = "Description") |>
-  tab_options(table.font.size = 12, heading.title.font.size = 14,
-              column_labels.font.weight = "bold")
+)
+
+datatable(vars_tbl,
+  caption = htmltools::tags$caption(
+    style = "caption-side: top; text-align: left; font-weight: bold; color: #0E4D64;",
+    "Variable dictionary - 10 features engineered from the raw yield panel"),
+  rownames = FALSE,
+  options = list(pageLength = 10, dom = "tip", autoWidth = TRUE),
+  class = "stripe hover compact")
 ```
 
 The reshaped panel satisfies the brief's requirement of **≥100 observations and ≥6 variables (3+ numeric, 2+ categorical, 1+ date)** by a wide margin: 1,212 observations × 10 variables (4 numeric, 5 categorical, 1 date).
@@ -443,11 +448,13 @@ yields_long_r |>
 
 ## Interpretation
 
-Three EDA findings that change how I quote tomorrow morning:
+::: {.callout-tip icon=false title="📈 Business interpretation — three EDA findings that change how I quote tomorrow morning"}
 
 1. **The curve is humped, not monotonic.** Per-instrument means rise from 16.29% (1yr NTB) up to 16.70% in the 33s (the peak of the belly), then *fall sharply* to 14.72% at the 53s. The ultra-long is trading **~190 bp through the belly** — Nigeria's curve has an inverted ultra-long, almost certainly a flow-driven anomaly (insurance and PFA bid for ALM duration). Any client asking *"what does the curve look like?"* needs to hear "humped, with an inverted ultra-long," not "upward-sloping."
 2. **Volatility is at the front, stability at the back.** The 1yr NTB has the widest range (2.81%) and SD of 0.62%, while the 53s has range 1.14% and SD of 0.35%. The desk's mark-to-market risk on any given day is therefore disproportionately a *front-end* story — the long end is anchored.
 3. **Range outliers cluster around two episodes.** The boxplot whiskers expose isolated daily moves of ±30–40 bp in the 1yr NTB and the 27s — those map to the early-January spike and the late-February rate rally. No instrument shows truly anomalous prints, but the front-end dispersion confirms that *front-end mid-price quotes need wider bid-offer cushioning than long-end quotes*, which is exactly how the desk's standing-quote policy is calibrated.
+
+:::
 
 # Technique 2 — Data Visualisation
 
@@ -467,28 +474,44 @@ My evening note has 30 seconds of a PM's attention. The reader must absorb (a) t
 
 ```{r viz-r-curve}
 #| label: viz-r-curve
-#| fig-cap: "FGN sovereign yield curve at four representative dates across the period. The shape compresses meaningfully between January (kinked) and May (smoother, lower belly)."
-#| fig-height: 4.5
+#| fig-cap: "Animated FGN sovereign yield curve across all 101 trading days. Press play, or drag the date slider, to watch the curve evolve. Hover any point for the exact instrument and yield."
 
-snapshot_dates <- as.Date(c("2026-01-05", "2026-02-23",
-                            "2026-04-06", "2026-05-25"))
+suppressPackageStartupMessages(library(plotly))
 
-yields_long_r |>
-  filter(date %in% snapshot_dates) |>
-  mutate(date_lbl = format(date, "%d %b %Y")) |>
-  ggplot(aes(x = tenor_years, y = yield,
-             colour = date_lbl, group = date_lbl)) +
-  geom_line(linewidth = 0.7) +
-  geom_point(size = 2) +
-  scale_colour_brewer(palette = "Dark2") +
-  scale_x_continuous(breaks = c(1,3,5,7,10,15,25)) +
-  labs(x = "Years to maturity", y = "Yield (%)",
-       colour = "Snapshot date",
-       title = "FGN curve evolution — four snapshots") +
-  theme_minimal(base_size = 11) +
-  theme(legend.position = "top",
-        plot.title = element_text(face = "bold", size = 12),
-        panel.grid.minor = element_blank())
+curve_data <- yields_long_r |>
+  arrange(date, tenor_years) |>
+  mutate(date_lbl = format(date, "%d %b %Y"))
+
+p_curve <- plot_ly(
+    data = curve_data,
+    x = ~tenor_years, y = ~yield,
+    frame = ~date_lbl,
+    type = "scatter", mode = "lines+markers",
+    line = list(color = "#0E4D64", width = 2),
+    marker = list(color = "#C8442A", size = 8),
+    text = ~paste0("<b>", instrument, "</b><br>",
+                   "Tenor: ", tenor_years, "y<br>",
+                   "Yield: ", sprintf("%.2f%%", yield), "<br>",
+                   "Bucket: ", tenor_bucket),
+    hoverinfo = "text"
+  ) |>
+  layout(
+    title = list(text = "<b>FGN sovereign curve — 101 trading days animated</b>",
+                 x = 0.02, font = list(size = 13)),
+    xaxis = list(title = "Years to maturity",
+                 tickvals = c(1,3,5,7,10,15,20,25)),
+    yaxis = list(title = "Yield (%)", range = c(14, 19)),
+    margin = list(l = 60, r = 30, t = 50, b = 60),
+    showlegend = FALSE
+  ) |>
+  animation_opts(frame = 120, transition = 80, redraw = FALSE) |>
+  animation_slider(currentvalue = list(prefix = "Date: ",
+                                       font = list(color = "#0E4D64", size = 12))) |>
+  animation_button(label = "▶ Play") |>
+  config(displaylogo = FALSE,
+         modeBarButtonsToRemove = c("lasso2d","select2d","autoScale2d"))
+
+p_curve
 ```
 
 ```{r viz-r-heatmap}
@@ -599,7 +622,11 @@ plt.show()
 
 ## Interpretation
 
+::: {.callout-tip icon=false title="📊 Business interpretation — one story across five visuals"}
+
 The five plots together tell one consistent story: **the curve is humped throughout the period, with an inverted ultra-long. The front-end has rallied hardest (1yr NTB –35 bp, 27s –76 bp), the belly has held roughly flat, the 37s has cheapened by +61 bp (the standout move), and the ultra-long has been quietly anchored at sub-15% yields.** The cumulative-change bars expose the *single most actionable feature of this market*: the 37s is the only true outlier — it sold off while every other bond either rallied or stayed put. That asymmetry is the seed of the relative-value recommendation the regression and correlation sections will firm up.
+
+:::
 
 # Technique 3 — Hypothesis Testing
 
@@ -789,8 +816,12 @@ out = pd.DataFrame({
 
 ## Interpretation
 
+::: {.callout-tip icon=false title="🔬 Business interpretation — two tests, two operational answers"}
+
 - **ANOVA.** F = 530.1 (p ≈ 0) and η² = 0.568 — **almost 57 % of the variance in daily yields across the panel is explained by tenor bucket alone**. This is a *very large* effect by Cohen's (1988) conventions. The Kruskal–Wallis non-parametric backstop confirms the result (p ≈ 0), so the conclusion does not rest on a normality assumption that Levene already flags as violated. Tukey HSD shows the **Ultra-Long bucket separates from every other bucket by 160–190 bp** (all three pairs at p < 0.001), the Belly sits ~20 bp above the Short and ~30 bp above the Long (both significant at p < 0.001), and only the **Long-vs-Short pair fails to separate statistically** (mean difference of -10 bp, Tukey p = 0.15). In plain language: the curve is humped, the term-premium *between Short, Belly and Long buckets is small (but real for Belly)*, and the **Ultra-Long sits in a different world altogether** — that ~190 bp gap is the single most important cross-sectional fact about Nigeria's curve right now.
 - **Welch t-test.** January-vs-May mean difference on the 1yr NTB is **135 bp** (95 % CI: [106, 164] bp), Welch t = 9.73 on ≈ 20 df, p ≈ 5 × 10⁻⁹, Cohen's d = 2.97 (an enormous effect). Levene rejects equal variances (p < 0.001), which is exactly why Welch is the right test rather than the equal-variance t. Shapiro rejects normality in both months (small samples of 17–20 daily prints), so a Mann–Whitney U as backstop returns the same verdict. *Translation for a PFA client rolling NTB maturities into May:* the reinvestment yield has moved **down by more than a full point** since January — this is not noise, and bidding January-style levels into the upcoming auction would price you out of the bond.
+
+:::
 
 # Technique 4 — Correlation Analysis
 
@@ -810,8 +841,9 @@ Cross-bond correlation tells me which paired trades are real RV opportunities (l
 
 ```{r corr-r}
 #| label: corr-r
-#| fig-cap: "Cross-instrument Pearson correlation matrix of daily yield levels. All 12 instruments × 101 days."
-#| fig-height: 5.5
+#| fig-cap: "Cross-instrument Pearson and Spearman correlation matrix of daily yield levels — hover any cell to read exact r, rank-ρ, and the underlying sample size (12 instruments × 101 days)."
+
+suppressPackageStartupMessages(library(plotly))
 
 yields_wide_r <- yields_long_r |>
   select(date, instrument, yield) |>
@@ -820,33 +852,86 @@ yields_wide_r <- yields_long_r |>
   select(`1yr NTB`, `27s`, `29s`, `30s`, `31s`, `32s`,
          `33s`, `34s`, `35s`, `37s`, `50s`, `53s`)
 
-cor_mat_r <- cor(yields_wide_r, method = "pearson", use = "pairwise.complete.obs")
+cor_mat_r  <- cor(yields_wide_r, method = "pearson",  use = "pairwise.complete.obs")
+spear_mat  <- cor(yields_wide_r, method = "spearman", use = "pairwise.complete.obs")
+inst_lvls  <- colnames(cor_mat_r)
+n_obs      <- nrow(yields_wide_r)
 
-ggcorrplot::ggcorrplot(cor_mat_r,
-  hc.order = FALSE, type = "lower", lab = TRUE, lab_size = 3,
-  colors = c("#2166AC", "white", "#B2182B"),
-  outline.color = "white", tl.cex = 10) +
-  labs(title = "Pearson correlation — daily yield levels") +
-  theme(plot.title = element_text(face = "bold", size = 12))
+# Hover text matrix (Pearson r, Spearman rho, n)
+hover_text <- matrix(
+  sprintf(
+    "A: %s<br>B: %s<br>Pearson r: %.3f<br>Spearman ρ: %.3f<br>n = %d",
+    matrix(inst_lvls, nrow = length(inst_lvls), ncol = length(inst_lvls), byrow = TRUE),
+    matrix(inst_lvls, nrow = length(inst_lvls), ncol = length(inst_lvls)),
+    cor_mat_r, spear_mat, n_obs),
+  nrow = length(inst_lvls)
+)
+
+plot_ly(
+  x = inst_lvls, y = inst_lvls, z = cor_mat_r,
+  type = "heatmap",
+  colorscale = list(c(0,"#2166AC"), c(0.5,"#F7F7F7"), c(1,"#B2182B")),
+  zmin = 0, zmax = 1,
+  text = hover_text, hoverinfo = "text",
+  colorbar = list(title = "Pearson r", thickness = 12, len = 0.7)
+) |>
+  add_annotations(
+    x = rep(inst_lvls, each = length(inst_lvls)),
+    y = rep(inst_lvls, times = length(inst_lvls)),
+    text = sprintf("%.2f", as.vector(cor_mat_r)),
+    showarrow = FALSE,
+    font = list(size = 9, color = "#1A1A1A")
+  ) |>
+  layout(
+    title = list(text = "<b>Cross-instrument Pearson correlation</b>",
+                 x = 0.02, font = list(size = 13)),
+    xaxis = list(title = "", side = "bottom", tickangle = 0),
+    yaxis = list(title = "", autorange = "reversed"),
+    margin = list(l = 70, r = 30, t = 50, b = 60)
+  ) |>
+  config(displaylogo = FALSE,
+         modeBarButtonsToRemove = c("lasso2d","select2d","autoScale2d"))
 ```
 
 ```{r corr-r-table}
 #| label: corr-r-table
-#| tbl-cap: "Top and bottom three off-diagonal Pearson correlations"
+#| code-summary: "R: full 66-pair correlation table (sortable, filterable)"
 
-cor_long <- as.data.frame(as.table(cor_mat_r)) |>
-  rename(A = Var1, B = Var2, r = Freq) |>
+cor_pairs <- as.data.frame(as.table(cor_mat_r)) |>
+  rename(A = Var1, B = Var2, Pearson_r = Freq) |>
   filter(as.character(A) < as.character(B)) |>
-  arrange(desc(r))
+  left_join(
+    as.data.frame(as.table(spear_mat)) |>
+      rename(A = Var1, B = Var2, Spearman_rho = Freq) |>
+      filter(as.character(A) < as.character(B)),
+    by = c("A", "B")
+  ) |>
+  mutate(
+    `Pair`            = paste(A, "vs", B),
+    `Pearson r`       = round(Pearson_r, 3),
+    `Spearman ρ`      = round(Spearman_rho, 3),
+    `Within bucket?`  = ifelse(
+      yields_long_r$tenor_bucket[match(A, yields_long_r$instrument)] ==
+      yields_long_r$tenor_bucket[match(B, yields_long_r$instrument)],
+      "Yes", "No")
+  ) |>
+  arrange(desc(`Pearson r`)) |>
+  select(Pair, `Pearson r`, `Spearman ρ`, `Within bucket?`)
 
-bind_rows(
-  head(cor_long, 3) |> mutate(Rank = "Strongest"),
-  tail(cor_long, 3) |> mutate(Rank = "Weakest")
-) |>
-  select(Rank, `Instrument A` = A, `Instrument B` = B, `Pearson r` = r) |>
-  gt() |>
-  fmt_number(columns = `Pearson r`, decimals = 3) |>
-  tab_options(table.font.size = 11, column_labels.font.weight = "bold")
+datatable(cor_pairs,
+  caption = htmltools::tags$caption(
+    style = "caption-side: top; text-align: left; font-weight: bold; color: #0E4D64;",
+    "All 66 instrument-pair correlations — sort by Pearson r to surface top and bottom pairs"),
+  rownames = FALSE,
+  filter = "top",
+  options = list(pageLength = 10, dom = "ftip",
+                 order = list(list(1, "desc")),
+                 columnDefs = list(list(className = "dt-center", targets = 1:3))),
+  class = "stripe hover compact") |>
+  formatStyle("Pearson r",
+    background = styleColorBar(c(0,1), "#E0F3F8"),
+    backgroundSize = "98% 80%", backgroundRepeat = "no-repeat",
+    backgroundPosition = "center")
 ```
 
 ```{r corr-r-partial}
@@ -943,10 +1028,14 @@ print(f"Mean cross-instrument Pearson r = {mean_r:.3f}")
 
 ## Interpretation
 
+::: {.callout-tip icon=false title="🔗 Business interpretation — which co-movements are real, and which are policy-rate echo"}
+
 - **Mean cross-instrument Pearson r ≈ 0.78** — the curve is dominated by a single common factor (broadly: the policy-rate / risk-free path). This is expected and reassures that PCA-style "level-slope-curvature" decomposition would be meaningful in this market.
 - **Strongest pairs sit inside the belly** — 31s/32s (0.95), 32s/34s (0.95), 32s/33s (0.94), 31s/33s (0.94), 33s/34s (0.94). These bonds move as a single block; trying to harvest an RV spread *within* the belly is fighting the data.
 - **The weakest pairs all involve the 37s and the front-end NTB.** 1yr NTB vs 37s is r = 0.33 — the lowest correlation in the entire matrix. The 1yr NTB vs 50s and 53s sit around 0.53–0.56. *Read directly off the matrix: the 37s has been decoupling from the policy rate, and the ultra-long is only loosely tethered to it either.* These low correlations are the **mathematical fingerprint of the +61 bp 37s selloff** flagged in the visualisation section.
 - **Partial correlations after stripping the 1yr NTB** drop modestly across most pairs (30s/53s falls from 0.73 to 0.59; 27s/29s from 0.85 to 0.70) — confirming the policy rate is *a* common driver but not *the only* common driver of cross-tenor co-movement. The 32s/37s and 37s/53s pairs barely move (0.67→0.65, 0.75→0.72), meaning their co-movement is structural to the long end and largely independent of the NTB. This matters for trade construction: a 32s-vs-37s RV trade is exposed to long-end-specific risk, not to short-rate risk.
+
+:::
 
 # Technique 5 — Linear Regression (OLS)
 
@@ -1122,16 +1211,86 @@ diag = pd.DataFrame({
 
 :::
 
+## Live hedge-ratio sensitivity panel
+
+The OLS coefficients above are *point estimates* — under serial correlation the true uncertainty around them is wider than the conventional t-statistics suggest. Below is an interactive panel that lets you dial the two yield-betas (or your own model assumption) and see how the implied hedge notionals and the in-sample fit change in real time.
+
+```{r ojs-prep}
+#| label: ojs-prep
+#| include: false
+
+ojs_define(
+  reg_ntb  = reg_df_r$NTB1Y,
+  reg_y30  = reg_df_r$y30s,
+  reg_s53  = reg_df_r$y53s,
+  ols_const   = unname(coef(fit_r)["(Intercept)"]),
+  ols_beta_n  = unname(coef(fit_r)["NTB1Y"]),
+  ols_beta_s  = unname(coef(fit_r)["y53s"]),
+  ols_rsq     = broom::glance(fit_r)$r.squared
+)
+```
+
+```{ojs}
+//| label: hedge-sensitivity
+
+import {Inputs} from "@observablehq/inputs"
+
+viewof position_m = Inputs.number(
+  {label: "Long 30s position (₦m)", value: 1000, step: 100, min: 0})
+viewof beta_n = Inputs.range(
+  [0, 1.5], {step: 0.01, value: ols_beta_n,
+             label: "β to 1-year NTB (OLS = 0.62)"})
+viewof beta_s = Inputs.range(
+  [0, 1.5], {step: 0.01, value: ols_beta_s,
+             label: "β to FGN 53s (OLS = 0.66)"})
+
+// Reassemble the panel as an array of records
+reg_data = reg_ntb.map((n, i) => ({ntb: n, y30: reg_y30[i], s53: reg_s53[i]}))
+
+// In-sample fit under user betas (intercept refit to mean to keep apples-to-apples)
+const_user = d3.mean(reg_data, d => d.y30 - beta_n*d.ntb - beta_s*d.s53)
+sse_user   = d3.sum(reg_data, d => (d.y30 - (const_user + beta_n*d.ntb + beta_s*d.s53))**2)
+sst        = d3.sum(reg_data, d => (d.y30 - d3.mean(reg_data, e => e.y30))**2)
+rsq_user   = 1 - sse_user / sst
+
+// Penalty vs OLS optimum
+loss_pct = (rsq_user - ols_rsq) * 100
+
+hedge_table = Inputs.table([
+  {Instrument: "1-year NTB", "Yield-beta": beta_n.toFixed(2),
+   "Short notional (₦m)": (beta_n * position_m).toFixed(0)},
+  {Instrument: "FGN 53s",    "Yield-beta": beta_s.toFixed(2),
+   "Short notional (₦m)": (beta_s * position_m).toFixed(0)},
+], {height: 110, layout: "auto"})
+
+md`
+**Implied hedge structure for the position above:**
+
+${hedge_table}
+
+**In-sample R²** under your chosen betas: \`${rsq_user.toFixed(4)}\`
+*(OLS optimum = \`${ols_rsq.toFixed(4)}\`, gap = \`${(loss_pct >= 0 ? "+" : "") + loss_pct.toFixed(2)} pp\`)*
+
+How to read it · Move either slider away from the OLS point estimate and watch R² fall — the curvature of the response tells you how much the data "insists" on the OLS coefficients vs. how flat the likelihood is. If your view is that the true betas are different (e.g. because you expect the 37s episode to re-anchor cross-bucket relationships), you can read the implied hedge notionals directly off the table above for any position size.
+`
+```
+
 ## Interpretation
+
+::: {.callout-tip icon=false title="📐 Business interpretation — hedge ratios you can quote"}
 
 Reading the coefficient table: a 1.00 percentage-point rise in the 1yr NTB yield is associated with a **0.62 pp rise in the 30s yield** (front-end yield-beta of 0.62); a 1.00 pp rise in the 53s yield is associated with a **0.66 pp rise in the 30s yield** (ultra-long yield-beta of 0.66). The intercept (–3.31) absorbs the constant gap between the 30s and its two reference points and has no standalone economic interpretation. **R² ≈ 0.81** — together these two curve points explain about four-fifths of the 30s' daily yield variation. Both regressors are statistically significant at p < 0.001 by the conventional standard errors, with VIFs ≈ 1.45 (no multicollinearity concern).
 
-The two diagnostic findings to flag honestly:
+**Translated for a non-technical PM:** *"In yield-level terms over the last 100 trading days, the 30s' daily move is best described as 0.62× the 1-year NTB's move plus 0.66× the 53s' move. About 81% of the 30s' daily yield variation is explained by those two curve points; the remaining 19% is the idiosyncratic move that defines a directional bet on the 30s itself. The two coefficients are the empirical yield-betas you should plug into a hedge calculator before turning them into notional DV01-matched hedges."*
+
+:::
+
+::: {.callout-warning icon=false title="⚠️ Diagnostic caveats — what to flag honestly to the credit committee"}
 
 1. **Breusch–Pagan p ≈ 0.59 — *fails to reject* homoscedasticity.** Good news: residual variance does not visibly widen during the rate-rally episodes; the constant-variance assumption is intact. No robust-SE adjustment is needed on this count.
 2. **Durbin–Watson = 0.63 — strong positive serial correlation in the residuals.** This is the expected pathology of regressing daily yield *levels* (which are near-unit-root) rather than first-differences. The OLS point estimates are still unbiased and consistent (Gauss–Markov holds for unbiasedness without independence), but the conventional standard errors *understate* the true uncertainty. *Implication:* trust the *signs* and *magnitudes* of the coefficients as empirical yield-betas; treat the t-statistics as upper bounds on real significance. A formal fix is Newey–West HAC standard errors with a 5-day bandwidth (flagged in Limitations).
 
-**Translated for a non-technical PM:** *"In yield-level terms over the last 100 trading days, the 30s' daily move is best described as 0.62× the 1-year NTB's move plus 0.66× the 53s' move. About 81% of the 30s' daily yield variation is explained by those two curve points; the remaining 19% is the idiosyncratic move that defines a directional bet on the 30s itself. The two coefficients are the empirical yield-betas you should plug into a hedge calculator before turning them into notional DV01-matched hedges."*
+:::
 
 # Integrated Findings
 
@@ -1143,7 +1302,11 @@ The five analyses converge on one coherent picture: **the FGN curve is humped, w
 4. **Correlation** showed that **the 1-year NTB and the 37s are nearly decoupled (r = 0.33)** — the lowest pair in the matrix — confirming that the 37s' selloff is genuinely idiosyncratic, not a curve-level echo. Belly bonds remain tightly co-moving (r > 0.94 within), so RV inside the belly is dead.
 5. **Regression** delivered the actionable hedge ratios: 30s yield-beta of 0.62 to the NTB and 0.66 to the 53s (R² = 0.81). These betas convert a directional belly view into a curve-neutral structure.
 
-**Single recommendation to the desk for Monday's client mail-out:** pitch a **long 32s / short 37s relative-value trade** to PFA and asset-manager clients. The thesis is mean-reversion of the 37s back toward its belly neighbours, supported by (i) the unique +61 bp selloff in the 37s, (ii) the 0.65–0.75 partial correlation between belly and long-end (so the two legs do *move together* enough to hedge cleanly), and (iii) the regression-implied yield-beta of 0.5–0.6 between belly and long instruments. For a real-money client who prefers expressing the same view as a single instrument, recommend **buying the 37s outright** — it is the cheapest curve point relative to its statistical fair value.
+::: {.callout-important icon=false title="🎯 Single trade recommendation to the desk for Monday's client mail-out"}
+
+Pitch a **long 32s / short 37s relative-value trade** to PFA and asset-manager clients. The thesis is mean-reversion of the 37s back toward its belly neighbours, supported by (i) the unique +61 bp selloff in the 37s, (ii) the 0.65–0.75 partial correlation between belly and long-end (so the two legs do *move together* enough to hedge cleanly), and (iii) the regression-implied yield-beta of 0.5–0.6 between belly and long instruments. For a real-money client who prefers expressing the same view as a single instrument, recommend **buying the 37s outright** — it is the cheapest curve point relative to its statistical fair value.
+
+:::
 
 # Limitations & Further Work
 
