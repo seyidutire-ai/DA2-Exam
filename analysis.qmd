@@ -82,11 +82,13 @@ PAL_ACCENT = "#C8442A"
 
 # Executive Summary
 
-Nigerian Treasury Bill and FGN bond yields are the most-traded signals on my inter-dealer brokerage desk. For five months — 5 January to 25 May 2026 — I captured the closing yields of the 1-year NTB and eleven FGN bonds (maturities from 2027 to 2053) sampled every trading day from my firm's live runs database. The reshaped panel contains **1,212 observations** spanning **12 instruments × 101 trading days × 4 tenor buckets**.
+**Business problem.** As a fixed income sales trader at a Nigerian inter-dealer brokerage, I need a defensible cross-sectional read of the FGN sovereign curve to inform daily client quotes, relative-value pitches and hedge construction.
 
-The analysis applies the five Case Study 1 techniques — EDA, visualisation, hypothesis testing, correlation, and OLS regression — to answer one operationally critical question: *how is the FGN curve actually behaving, and what does its cross-sectional structure imply for hedging, relative-value calls, and client positioning?*
+**Data.** I captured **1,212 daily closing yields** — the 1-year NTB plus 11 FGN benchmarks (2027 to 2053) — across 101 trading days from 5 January to 25 May 2026, sourced from my desk's live run-sheet.
 
-Key findings: (1) the curve is **humped and inverted at the ultra-long end** — the belly bucket trades ~190 bp above the ultra-long (16.63% vs 14.73% mean) — and a one-way ANOVA confirms the bucket-to-bucket gap is statistically real (F = 530, p ≈ 0, η² = 0.57); (2) the 1-year NTB yield shifted **decisively lower** between January and May (Welch t-test, 135 bp drop, p < 0.001, Cohen's d ≈ 3.0) — the data signature of the easing cycle the market priced in over Q1; (3) curve co-movement is dominated by a single level factor (mean cross-instrument Pearson r ≈ 0.78), but the **1-year NTB and the 37s are nearly decoupled (r = 0.33)** — a genuine cross-bucket relative-value opening; (4) regressing the 30s on the 1-year NTB and the 53s gives **yield-betas of 0.62 (front-end) and 0.66 (ultra-long), R² ≈ 0.81** — directly translatable into the hedge ratios I quote to clients pitching belly-vs-wings RV trades. The single operational recommendation: **the 37s is the visible anomaly on the curve** (+61 bp cumulative move while every neighbour rallied or held), and a long-32s / short-37s pair trade — sized off the regression beta — is the trade I would pitch to PFA clients on Monday.
+**Findings.** (1) The curve is **humped and inverted at the ultra-long end**: the belly trades ~190 bp above the 50s/53s (ANOVA F = 530, p ≈ 0, η² = 0.57). (2) The 1-year NTB rallied **135 bp** January-to-May (Welch t = 9.73, p < 0.001, Cohen's d ≈ 3.0) — the market pricing in the easing cycle. (3) Curve co-movement is high (mean Pearson r ≈ 0.78) but the **NTB and the 37s are nearly decoupled (r = 0.33)** — the genuine relative-value opening. (4) OLS of the 30s on the NTB and the 53s gives **yield-betas of 0.62 and 0.66 (R² ≈ 0.81)** — ready-to-use hedge ratios.
+
+**Recommendation.** The 37s is the standout anomaly (+61 bp while every neighbour rallied). Pitch a **long 32s / short 37s** relative-value trade to PFA clients on Monday, sized off the regression betas.
 
 # Professional Disclosure
 
@@ -456,6 +458,20 @@ yields_long_r |>
 
 :::
 
+::: {.callout-note icon=false title="🛠 Data-quality issues identified and how I handled them"}
+
+The EDA surfaced **three concrete data-quality issues**; each was handled deterministically before any inferential test was run.
+
+| # | Issue | Diagnostic | Treatment |
+|--:|---|---|---|
+| 1 | **Mixed-type date headers in the raw workbook** — most cells stored as Excel serial integers, eight trailing cells stored as Unix seconds (vendor change on 26 May) | `as.numeric` of the date row revealed two distinct magnitude regimes (≪10⁵ vs ≫10⁹) | A `smart_date()` helper detects each regime and parses it with the right origin; without this the trailing columns produced garbage column names that silently dropped data |
+| 2 | **Mixed-type yield cells** (numeric mid-quotes co-existing with the occasional carry-forward marker) caused `pivot_longer` to refuse to coalesce columns | Pivot failed with a vctrs type-incompatibility error | Coerced every yield cell to `as.numeric` with `suppressWarnings` *before* pivoting, then filtered `is.na(yield)` to drop empty trailing cells (preserves exactly 101 prints per instrument) |
+| 3 | **Carry-forward prints on the ultra-long** (50s/53s) on four illiquid sessions registered as zero daily changes | A `zero_change_runs` summary counted same-value days per instrument | Flagged in the data-provenance section and again in regression diagnostics. Left in for cross-sectional analysis (mid-price still informative) but noted as a candidate downward bias on ultra-long volatility |
+
+Net effect on the analysis: **zero observations dropped erroneously, no missing values, and the four carry-forward sessions are documented rather than hidden** — every downstream test runs on a clean 1,212-row panel.
+
+:::
+
 # Technique 2 — Data Visualisation
 
 ## Theory recap
@@ -636,10 +652,25 @@ Hypothesis testing (Fisher, 1925; Neyman & Pearson, 1933; Adi 2026, Ch. 6) forma
 
 ## Business justification
 
-Two specific desk questions, two tests.
+Two specific desk questions, two tests — each with explicit hypotheses, assumption checks, p-value and effect size.
 
-- **Test 1 (one-way ANOVA).** *Are mean yields actually different across tenor buckets, or could the apparent curve slope be sampling noise?* If $H_0$ holds, term-premium is statistically indistinguishable from zero and the desk has no business recommending duration extension.
-- **Test 2 (Welch t-test).** *Did the 1-year NTB mean yield shift between January and May?* This is the question every PFA client asked when CBN's Monetary Policy Committee held rates in March — the answer drives reinvestment-roll decisions worth ₦100bn+ per week across the buy-side.
+**Test 1 — One-way ANOVA on tenor buckets.**
+*Desk question:* are mean yields actually different across tenor buckets, or could the apparent curve slope be sampling noise?
+
+- $H_0$: $\mu_\text{Short} = \mu_\text{Belly} = \mu_\text{Long} = \mu_\text{Ultra-Long}$ — all four bucket-level mean yields are equal.
+- $H_1$: at least one bucket mean differs from the others.
+- Test statistic: $F = \text{MSB}/\text{MSW}$, distributed $F_{k-1,\,N-k}$ under $H_0$.
+- Assumptions checked: independence within buckets (the daily panel is by construction non-independent — flagged in Limitations), homogeneity of variance (Levene), approximate normality of group means (CLT holds at n = 202–404).
+- Effect size: $\eta^2 = \text{SSB}/\text{SST}$; small ≥ 0.01, medium ≥ 0.06, large ≥ 0.14 (Cohen 1988).
+
+**Test 2 — Welch's two-sample t-test on the 1-year NTB.**
+*Desk question:* did the 1-year NTB mean yield shift between January and May? This is the question every PFA client asked when CBN's MPC held rates in March — the answer drives reinvestment-roll decisions worth ₦100bn+ per week across the buy-side.
+
+- $H_0$: $\mu_\text{Jan} = \mu_\text{May}$ — the population mean 1-year NTB yield is unchanged.
+- $H_1$: $\mu_\text{Jan} \ne \mu_\text{May}$ — the mean has shifted (two-sided).
+- Test statistic: Welch's $t = (\bar{x}_\text{Jan} - \bar{x}_\text{May}) / \sqrt{s^2_\text{Jan}/n_\text{Jan} + s^2_\text{May}/n_\text{May}}$ — chosen over the equal-variance t because Levene typically rejects on monthly NTB samples.
+- Assumptions checked: independence (samples drawn from non-overlapping months), Levene for variance equality (decides Welch vs Student t), Shapiro–Wilk for normality (Mann–Whitney U held as non-parametric backstop).
+- Effect size: Cohen's $d = (\bar{x}_\text{Jan} - \bar{x}_\text{May}) / s_\text{pooled}$; small ≥ 0.2, medium ≥ 0.5, large ≥ 0.8.
 
 ## Implementation
 
