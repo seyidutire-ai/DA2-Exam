@@ -1,0 +1,27 @@
+# Quarto / R / Python build artefacts
+*_files/
+*_cache/
+/.quarto/
+*.html
+!index.html
+*.ipynb_checkpoints/
+__pycache__/
+*.pyc
+*.pyo
+.Rhistory
+.Rproj.user/
+.Renviron
+.RData
+*.Rproj
+.venv/
+venv/
+env/
+
+# OS noise
+.DS_Store
+Thumbs.db
+~$*
+
+# Editor noise
+.vscode/
+.idea/
